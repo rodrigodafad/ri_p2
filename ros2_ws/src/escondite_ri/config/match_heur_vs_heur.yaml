@@ -1,0 +1,38 @@
+# Greedy police against Greedy thief, 1v1.
+
+scenario:
+  world: arena_9x9_cajas
+  arena_size_m: 9.0
+  cells: 18
+
+localization:
+  mode: ground_truth
+
+robots:
+  seeker_0:
+    initial_pose: [-3.25, -3.25, 0.0]
+    color: blue
+    brain: greedy
+  hider_0:
+    initial_pose: [3.25, 3.25, 3.14]
+    color: red
+    brain: greedy
+
+rules:
+  initial_wait: 5.0
+  hiding_time: 0.0
+  time_limit: 120.0
+  capture_radius_m: 0.75
+  capture_mode: grid
+  capture_radius_cells: 1
+  hider_moves: true
+
+perception:
+  fov_deg: 75.0
+  max_range_m: 8.0
+  min_area_px: 80
+
+decision:
+  rate_hz: 1.0
+  preemption_distance_m: 0.40
+  knows_rivals: true

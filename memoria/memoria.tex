@@ -1,0 +1,1041 @@
+% Project report: multi-robot cops and robbers (ROS 2 Jazzy + Gazebo Harmonic).
+% Build from memoria/:  latexmk -pdf memoria.tex
+% All figures go in imgs/ and are referenced by file name only.
+\documentclass[11pt,a4paper]{article}
+
+% ---------------------------------------------------------------------
+% Encoding, language and fonts
+% ---------------------------------------------------------------------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-tabla,es-nodecimaldot]{babel}
+\usepackage{lmodern}
+\usepackage{microtype}
+
+% ---------------------------------------------------------------------
+% Layout
+% ---------------------------------------------------------------------
+\usepackage[margin=2.5cm,headheight=14pt]{geometry}
+\usepackage{setspace}
+\setstretch{1.15}
+\setlength{\parskip}{0.5em}
+\setlength{\parindent}{0pt}
+
+% Header and footer
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Robótica Inteligente (33683)}
+\fancyhead[R]{\small Práctica II}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% ---------------------------------------------------------------------
+% Figures, tables, math and code
+% ---------------------------------------------------------------------
+\usepackage{graphicx}
+\graphicspath{{imgs/}}
+\usepackage{float}
+\usepackage{caption}
+\captionsetup{font=small, labelfont=bf}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{amsmath}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{tikz}
+\definecolor{policia}{HTML}{1F77B4}
+\definecolor{ladron}{HTML}{D62728}
+\usepackage{listings}
+\lstset{basicstyle=\ttfamily\small, breaklines=true, frame=single,
+        columns=fullflexible, backgroundcolor=\color{gray!5}}
+
+% Inline code / file names
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+
+% ---------------------------------------------------------------------
+% Links and PDF metadata
+% ---------------------------------------------------------------------
+\usepackage{hyperref}
+\hypersetup{
+  colorlinks=true,
+  linkcolor=black,
+  citecolor=black,
+  urlcolor=blue!60!black,
+  pdftitle={Persecución adversarial multiagente},
+  pdfauthor={Pablo, Pau, Rodrigo}
+}
+
+\begin{document}
+
+% =====================================================================
+% Title page
+% =====================================================================
+\begin{titlepage}
+  \pagenumbering{gobble}
+  \centering
+  \includegraphics[width=0.35\linewidth]{logo_ua.png}\par
+  \vspace{1.5em}
+  {\large Escuela Politécnica Superior, Universidad de Alicante\par}
+  \vspace{0.3em}
+  {\large Grado en Ingeniería en Inteligencia Artificial\par}
+  \vspace{1.5cm}
+  {\Large\bfseries Robótica Inteligente (33683)\par}
+  \vspace{0.4em}
+  {\Large Práctica II\par}
+  \vspace{1.5cm}
+  \rule{\linewidth}{0.8pt}\par\vspace{1em}
+  {\Huge\bfseries Persecución adversarial multiagente\par}
+  \vspace{0.8em}
+  {\Large Policías y ladrones con Q-learning y Nav2 en Gazebo\par}
+  \vspace{1em}
+  \rule{\linewidth}{0.8pt}\par
+  \vfill
+  \begin{tabular}{@{}ll@{}}
+    \textbf{Integrantes:} & Pablo García Beltrá \quad \texttt{pgb64@alu.ua.es} \\
+                          & Pau Mateo Lillo \quad \texttt{pml75@alu.ua.es} \\
+                          & Rodrigo Gavilán Salmerón \quad \texttt{rgs119@alu.ua.es} \\[0.8em]
+    \textbf{Curso:}       & 2026/2027 \\[0.8em]
+    \textbf{Código:}      & \url{https://github.com/rodrigodafad/ri_p2} \\
+  \end{tabular}
+  \par\vspace{2cm}
+  {\large \today\par}
+\end{titlepage}
+
+% =====================================================================
+% Table of contents
+% =====================================================================
+\pagenumbering{arabic}
+{\setstretch{1}\setlength{\parskip}{0pt}\tableofcontents}
+\newpage
+
+% =====================================================================
+\section{Introducción}
+\label{sec:introduccion}
+
+Esta práctica continúa el trabajo de la Práctica~I. Allí aprendimos a montar un entorno
+Docker con ROS~2 y Gazebo, a construir un mapa con SLAM, a localizar un
+TurtleBot~4 con AMCL y a navegar de forma autónoma con Nav2. Ahora usamos todo como base para un problema más complejo: un juego de \emph{policías y ladrones} en el que
+varios robots compiten entre ellos con objetivos muy diferentes.
+
+El juego enfrenta a dos equipos. Los policías persiguen a los ladrones y los capturan según un criterio. Los ladrones huyen y tratan de seguir libres hasta que se acaba el tiempo. El mapa se discretiza en una matriz muy simple y en cada
+paso, cada robot realiza una acción. Nav2 traduce esa decisión en una trayectoria continua y un nodo árbitro
+controla las fases de la partida, detecta las capturas y registra las métricas.
+
+Sobre esta base común hemos desarrollado dos formas de decidir. En la primera, cada robot
+conoce la posición de todos los demás y elige su acción con una política aprendida mediante
+Q-learning, entrenada en cientos de mapas aleatorios para que sirva con cualquier número
+de agentes por equipo. En la segunda, el robot no sabe dónde está su rival: lo detecta con
+la cámara y el LiDAR, mantiene una estimación de su posición que actualiza con lo que ve.
+
+Además del juego en sí, el proyecto exige resolver los problemas propios de un sistema
+multirrobot: un espacio de nombres por robot para que sus topics y transformaciones no se
+mezclen, mapas de coste distintos para cada rol y una localización estable con varios
+robots en la simulación.
+
+
+
+\newpage
+% =====================================================================
+\section{Entorno de trabajo}
+\label{sec:entorno}
+
+\subsection{Herramientas}
+
+\begin{table}[H]
+  \centering
+  \begin{tabularx}{\linewidth}{@{}lX@{}}
+    \toprule
+    \textbf{Herramienta} & \textbf{Uso en el proyecto} \\
+    \midrule
+    ROS~2 Jazzy       & Middleware de comunicación entre nodos. \\
+    Gazebo Harmonic   & Simulación física de la arena y de los robots. \\
+    TurtleBot~4 (lite)& Plataforma robótica simulada, con LiDAR y cámara. \\
+    Nav2              & Planificación y control de la navegación de cada robot. \\
+    AMCL              & Localización sobre el mapa estático. \\
+    SLAM Toolbox      & Mapeo en la Práctica~I. Aquí no se usa: los mapas ya vienen hechos. \\
+    RViz2             & Visualización del estado de la partida y de los robots. \\
+    Python            & Nodos ROS~2, lógica del juego y entrenamiento. \\
+    Docker            & Entorno reproducible. \\
+    \bottomrule
+  \end{tabularx}
+  \caption{Herramientas utilizadas.}
+  \label{tab:herramientas}
+\end{table}
+
+\subsection{Contenedor Docker}
+
+Todo el sistema se ejecuta dentro de un contenedor Docker, igual que en la Práctica~I.
+La imagen se define en \code{docker/Dockerfile}: parte de ROS~2 y añade Gazebo con los puentes \code{ros_gz}, el simulador del TurtleBot~4, SLAM Toolbox, Nav2
+y las herramientas de análisis.
+
+Para trabajar con el contenedor se usan tres scripts:
+
+\begin{itemize}
+  \item \code{docker/build.sh}: construye la imagen a partir del \code{Dockerfile}. Solo hace falta cuando la imagen no existe o cambian sus
+        dependencias.
+  \item \code{docker/run.sh}: abre el contenedor. La primera vez lo crea con los accesos necesarios y monta la carpeta \code{ros2_ws/} del repositorio dentro. Las
+        siguientes veces arranca el contenedor si estaba parado y abre una terminal nueva
+        en él. Cada terminal del proyecto se abre con este script.
+  \item \code{ros2_ws/stop.sh}: se ejecuta dentro del contenedor y detiene los procesos de
+        ROS~2 y Gazebo que estén en marcha.
+        También borra los ficheros de memoria compartida que usa ROS~2 para comunicar los nodos.
+        Es la forma correcta de parar la simulación: si los procesos se matan a mano, esos
+        ficheros se quedan y los siguientes arranques fallan.
+\end{itemize}
+
+Dentro del contenedor se trabaja con un usuario normal, no con \emph{root}, que tiene el UID 1000, el
+habitual del primer usuario en Linux. Si coincide con el del anfitrión, los ficheros generados en la carpeta compartida mantienen
+los permisos correctos.
+
+\newpage
+% =====================================================================
+\begingroup
+\setlist[itemize]{itemsep=1pt, topsep=3pt, parsep=0pt}
+\setstretch{1.05}
+\setlength{\parskip}{0.35em}
+\section{El juego}
+\label{sec:juego}
+
+Esta sección describe el juego de forma general, válida para todas las partidas. Las
+particularidades de cada rama se explican en sus propias secciones.
+
+\subsection{Reglas generales}
+\label{sec:reglas}
+
+El juego enfrenta a dos equipos de robots TurtleBot~4 en un mapa cuadrado con paredes y
+obstáculos. Cada equipo tiene un objetivo distinto:
+
+\begin{itemize}
+  \item \textbf{Policías} (\textcolor{policia}{\rule{1ex}{1ex}}). Persiguen a los
+        ladrones y su objetivo es capturarlos a todos antes de que se agote el tiempo.
+  \item \textbf{Ladrones} (\textcolor{ladron}{\rule{1ex}{1ex}}). Huyen de los
+        policías y su objetivo es seguir libres hasta el final de la partida.
+\end{itemize}
+
+Las reglas siguientes se aplican a todas las partidas:
+
+\begin{itemize}
+  \item \textbf{Inicio.} Las posiciones iniciales son al azar (con semilla para reproducibilidad), pero opcionalmente se puede dejar un tiempo a los ladrones para esconderse o alejarse antes de comenzar.
+  \item \textbf{Movimiento.} Policías y ladrones se mueven a la vez. Cada robot toma una
+        decisión en intervalos regulares, o antes si ya ha llegado a su celda.
+  \item \textbf{Decisiones.} En cada decisión, el robot elige una de las nueve acciones como veremos más adelante.
+  \item \textbf{Captura.} Un ladrón queda capturado cuando un policía lo alcanza según un
+        criterio de proximidad.
+  \item \textbf{Fin.} La partida acaba cuando todos los ladrones están capturados o cuando se
+        agota el tiempo.
+\end{itemize}
+
+Todas estas reglas las aplica un nodo árbitro común a todos los robots. Antes de empezar la
+cuenta atrás, espera a que el servidor de navegación (\code{bt_navigator}) de cada robot esté
+activo para que ninguno salga tarde. Durante la partida va pasando por cada fase (espera
+inicial, ventaja opcional de los ladrones y persecución), comprueba si algún ladrón ha sido
+capturado para retirarlo del juego y guarda los tiempos, eventos y métricas de cada robot en
+ficheros CSV y JSON.
+
+\newpage
+\subsection{Escenarios}
+\label{sec:escenarios}
+
+Hay cinco mapas cuadrados, y cada uno existe en versión vacía y con obstáculos.
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabularx}{0.75\linewidth}{@{}Xcc@{}}
+    \toprule
+    \textbf{Lado del mapa} & \textbf{Celdas jugables} & \textbf{Matriz completa} \\
+    \midrule
+    6~m  & $12 \times 12$ & $14 \times 14$ \\
+    9~m  & $18 \times 18$ & $20 \times 20$ \\
+    12~m & $24 \times 24$ & $26 \times 26$ \\
+    16~m & $32 \times 32$ & $34 \times 34$ \\
+    25~m & $50 \times 50$ & $52 \times 52$ \\
+    \bottomrule
+  \end{tabularx}
+  \caption{Tamaños de los mapas.}
+  \label{tab:escenarios}
+\end{table}
+
+Los mundos de Gazebo están en \texttt{ros2\_ws/src/escondite\_ri/worlds/} y los mapas de Nav2 en
+\texttt{ros2\_ws/src/escondite\_ri/maps/} (están tanto en .pgm como en .yaml). Para usar uno, en el
+fichero de configuración de la partida se cambia \texttt{scenario.world}
+
+\subsection{Discretización del entorno}
+\label{sec:discretizacion}
+
+Los robots se mueven de forma continua, pero las decisiones realmente se toman desde la matriz de simulación, que tiene celdas de tamaño configurable ($0{,}5$~m por defecto). La Figura~\ref{fig:discretizacion} muestra cómo se pasa del mapa real a
+la matriz de simulación y los valores que se usan en la conversión. Está muy simplificado: la matriz real es mucho más grande (depende del tamaño de las celdas) y cada agente tiene la suya propia, porque en ella hay que indicar la posición del propio agente, la de los rivales, la de sus compañeros y la de los obstáculos.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.8\linewidth]{discretizacion.pdf}
+  \caption{Conversión simplificada del mapa real a la matriz de simulación.}
+  \label{fig:discretizacion}
+\end{figure}
+
+\subsection{Acciones}
+\label{sec:acciones}
+
+\begin{minipage}[c]{0.55\linewidth}
+  Cada robot elige en cada decisión una de estas nueve acciones. La acción 0 es quedarse
+  quieto. Las acciones 1 a 8 llevan a la celda vecina en la dirección indicada, numeradas en
+  sentido horario desde el norte.
+
+  Un movimiento que sale de la matriz o entra en un obstáculo no es legal: esas acciones se
+  descartan antes de decidir con una máscara booleana.
+\end{minipage}\hfill
+\begin{minipage}[c]{0.40\linewidth}
+  \centering
+  \includegraphics[width=0.5\linewidth]{acciones.pdf}
+  \captionof{figure}{Acciones disponibles para los robots.}
+  \label{fig:acciones}
+\end{minipage}
+
+\endgroup
+
+% =====================================================================
+\section{Arquitectura general}
+\label{sec:arquitectura}
+
+En ROS~2 cada robot funciona por su cuenta, decide con los datos que reciben sus propios nodos
+y envía sus órdenes de navegación. Aparte hay un único nodo árbitro que lleva las fases de la
+partida, comprueba las capturas y guarda las métricas. Las dos ramas del proyecto comparten la
+simulación, la localización, la navegación y la interfaz de decisión, así que entre una y otra
+solo cambia el algoritmo que elige la acción.
+
+\subsection{Visión general}
+
+El sistema se divide en cuatro bloques principales (Figura~\ref{fig:arquitectura}):
+\begin{itemize}
+  \item \textbf{Gazebo Harmonic.} Simula la arena, los obstáculos, el movimiento de cada
+        TurtleBot~4 y sus sensores (cámara RGB, LiDAR 2D y odometría), además de dar las
+        posiciones reales de referencia.
+  \item \textbf{Nav2~\cite{macenski2020}.} Se encarga de localizar el robot en el mapa,
+        actualizar los mapas de coste, calcular las rutas y enviar los comandos de velocidad
+        (\code{cmd_vel}) al robot.
+  \item \textbf{Cerebro.} Lee la posición del robot y el estado del entorno en la matriz,
+        elige una de las nueve acciones ($0$ a $8$) y la convierte en una celda destino para
+        Nav2.
+  \item \textbf{Árbitro.} Controla la partida desde el principio, gestiona las fases
+        (espera, ocultación opcional y persecución), detecta las capturas y guarda los
+        resultados en CSV y JSON.
+\end{itemize}
+
+Para que los topics y las transformadas no se mezclen cuando hay varios robots a la vez, cada
+uno se lanza en su propio espacio de nombres (\code{/seeker_0}, \code{/hider_0}, etc.). De
+esta forma cada robot tiene su propio servidor de mapa, su navegación con Nav2 y su propio nodo
+cerebro.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\linewidth]{arquitectura.pdf}
+  \caption{Arquitectura distribuida en ROS~2 con espacios de nombres independientes por robot.}
+  \label{fig:arquitectura}
+\end{figure}
+
+\subsection{Nodos y flujo de información}
+
+La Tabla~\ref{tab:nodos} resume los nodos principales de una partida, qué reciben, qué
+publican y si hay uno global o uno por robot. En la rama de aprendizaje por refuerzo no se
+lanzan los nodos de percepción, y en el modo rápido de pruebas se sustituye Nav2 por un
+navegador más sencillo.
+
+\begin{table}[H]
+  \centering
+  \footnotesize
+  \begin{tabularx}{\linewidth}{@{}lXXl@{}}
+    \toprule
+    \textbf{Nodo} & \textbf{Recibe} & \textbf{Publica / actúa} & \textbf{Instanciación} \\
+    \midrule
+    \code{referee_node} &
+      Poses de los robots y estado de Nav2 &
+      \code{/game/state}, capturas y CSV/JSON &
+      Global \\
+    \code{brain_node} &
+      \code{/game/state}, pose, \code{detections} o poses reales &
+      Metas a \code{NavigateToPose} y mapa de creencia &
+      Por robot \\
+    \code{perception_node} &
+      Cámara OAK-D, \code{scan} y \code{tf2} &
+      \code{detections} (\code{RivalDetection}) &
+      Por robot (Rama~B) \\
+    \code{amcl} / \code{gt_localization} &
+      \code{scan}, \code{odom}, mapa o pose Gazebo &
+      Transformada \code{map -> base_link} &
+      Por robot \\
+    \code{role_costmap_node} &
+      Mapa estático y rol del robot &
+      Mapa de coste \code{role_costmap} &
+      Por robot \\
+    \code{controllers} / \code{activate_lifecycle} &
+      Servicios de control y ciclo de vida &
+      Activación ordenada de Create~3 y Nav2 &
+      Por robot (arranque) \\
+    \code{simple_nav} / \code{endless_match} &
+      Metas de celda y poses (sin Nav2) &
+      \code{cmd_vel}, rondas continuas y CSV/JSON &
+      Modo rápido \\
+    \bottomrule
+  \end{tabularx}
+  \caption{Nodos principales del sistema y flujo de mensajes.}
+  \label{tab:nodos}
+\end{table}
+
+En cada ciclo (Figura~\ref{fig:arquitectura}), \code{brain_node} consulta la posición del
+robot con \code{tf2}, la pasa a una celda de la matriz y junta los datos del árbitro
+(\code{/game/state}) con las detecciones o con las posiciones reales, según la rama que esté
+activa. Con eso elige una acción del $0$ al $8$, calcula el centro de la celda destino y manda
+una petición \code{NavigateToPose} a Nav2. El planificador y el controlador MPPI calculan la
+ruta y mandan velocidades \code{cmd_vel} a Gazebo para mover el TurtleBot~4. El robot vuelve a
+decidir cada $2$~s ($0{,}5$~Hz), o antes si llega a menos de $0{,}40$~m del destino ($0{,}35$~m
+en modo rápido), para no frenar entre una celda y la siguiente. Mientras tanto,
+\code{referee_node} comprueba si algún policía ha capturado a un ladrón y termina la partida
+cuando corresponde.
+
+\subsection{Localización y navegación}
+\label{sec:navegacion}
+
+El cerebro decide a qué celda ir, y esta parte del sistema se encarga de que el robot sepa dónde
+está y llegue hasta ella.
+
+Para que varios robots iguales no mezclen sus datos, el espacio de nombres de cada uno incluye también su
+árbol de transformaciones (\texttt{map} $\rightarrow$ \texttt{odom} $\rightarrow$ \code{base_link}).
+
+\textbf{Arranque.} Con dos robots aparecieron fallos que no se daban con uno solo:
+\begin{itemize}
+  \item \textbf{Gazebo se cerraba al arrancar}, porque cada robot cargaba su propio sistema de
+        sensores. Ahora lo carga una sola vez el mundo.
+  \item \textbf{Un robot se quedaba sin ruedas}, porque los procesos que activan los controladores
+        se bloqueaban entre sí. Los sustituye \code{controllers_node}, con tiempo límite y
+        reintentos.
+  \item \textbf{Nav2 no terminaba de activarse} en una de cada dos partidas, aproximadamente: su
+        gestor esperaba sin límite una respuesta que se había perdido. Ahora lo hace un nodo propio,
+        \code{activate_lifecycle_node}, que comprueba cada nodo de Nav2 y repite la petición.
+\end{itemize}
+Además, el árbitro no inicia la cuenta atrás hasta que Nav2 está activo en todos los robots.
+
+\textbf{Localización.} La posición del robot en el mapa se obtiene de una de estas dos formas, que
+se elige al lanzar la partida:
+\begin{itemize}
+  \item \textbf{Posición real} (\code{ground_truth}). Se toma directamente de Gazebo. No tiene
+        error y sirve para depurar y para aislar el resto del sistema.
+  \item \textbf{AMCL}~\cite{thrun2005}\textbf{.} Estima la posición con el LiDAR y la odometría, como haría un robot real.
+\end{itemize}
+
+Con los parámetros de partida del TurtleBot~4, AMCL se desviaba hasta 17,6~cm y casi 10$^\circ$ en el mapa
+de 9~m con cajas. Se hicieron dos cambios:
+\begin{itemize}
+  \item \textbf{Mapa de contornos.} AMCL compara cada rayo con el obstáculo más cercano del mapa. Si
+        las cajas son macizas, un rayo que cae dentro de una no se penaliza. Por eso AMCL usa una
+        versión del mapa que solo tiene los bordes (\code{_amcl}), mientras que Nav2 sigue usando el mapa normal
+        (sección~\ref{sec:escenarios}).
+  \item \textbf{Parámetros.} Se confía más en el LiDAR ($\sigma_{hit} = 0{,}1$), se supone más error
+        de odometría en los giros y se corrige la posición cada 5~cm o 0,05~rad.
+\end{itemize}
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabularx}{0.9\linewidth}{@{}Xccc@{}}
+    \toprule
+    \textbf{Configuración} & \textbf{Policía} & \textbf{Ladrón} & \textbf{Giro máximo} \\
+    \midrule
+    AMCL original & 11,2 / 17,4~cm & 16,6 / 17,6~cm & 9,5$^\circ$ \\
+    AMCL ajustado & 3,2 / 5,8~cm   & 3,5 / 4,7~cm   & 1,4$^\circ$ \\
+    \bottomrule
+  \end{tabularx}
+  \caption{Error de AMCL (mediana / máximo) respecto a la posición real de Gazebo.}
+  \label{tab:amcl}
+\end{table}
+
+Cada fila de la Tabla~\ref{tab:amcl} sale de una partida distinta. Sobre una misma partida grabada, el
+error máximo bajó de 18,8 a 5,8~cm. Los dos cambios se probaron juntos, así que no
+sabemos cuánto aporta cada uno. El error queda muy por debajo de media celda (25~cm), que es lo que
+hace falta para que el robot sepa en qué celda está.
+
+\textbf{Navegación.} Nav2 recibe la celda destino y trabaja con dos mapas de costes. Con el
+\emph{global}, que cubre toda la arena, el planificador calcula la ruta. Con el \emph{local}, que
+cubre solo el entorno del robot y se actualiza con el LiDAR, el controlador (MPPI) sigue esa ruta y
+esquiva obstáculos. La velocidad máxima es de 0,40~m/s para el policía y de 0,32~m/s para el
+ladrón, a diferencia del entrenamiento de la sección~\ref{sec:rl}, donde los dos avanzan una celda
+por paso.
+
+\textbf{Mapa de costes por rol.} El policía y el ladrón no quieren ir por los mismos sitios. Por eso
+\code{role_costmap_node} añade al mapa global una capa distinta para cada rol~\cite{lu2014}, calculada a partir de
+la distancia al obstáculo más cercano (Figura~\ref{fig:costmap_rol}):
+\begin{itemize}
+  \item \textbf{Policía} (\textcolor{policia}{\rule{1ex}{1ex}}). Prefiere las zonas abiertas, desde
+        donde ve más. El coste llega hasta 40 y se separa más de los obstáculos (inflado de 0,55~m).
+  \item \textbf{Ladrón} (\textcolor{ladron}{\rule{1ex}{1ex}}). Prefiere ir pegado a cajas y paredes y
+        evita el centro. El coste llega hasta 80 y se arrima más a los obstáculos (inflado de 0,35~m).
+\end{itemize}
+
+Un obstáculo vale 100 y la capa nunca llega a ese valor, así que expresa una preferencia y no una
+prohibición. Al principio el coste máximo del policía también era 80, pero se quedaba atascado junto
+a las cajas y se bajó a 40.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.9\linewidth]{costmap_rol.pdf}
+  \caption{Coste que añade cada rol en el mapa de 9~m con cajas. En gris, paredes y cajas.}
+  \label{fig:costmap_rol}
+\end{figure}
+
+Para comprobar el efecto se pidió a los dos planificadores la ruta entre los mismos puntos
+(Tabla~\ref{tab:rutas_rol}). De esquina a esquina, el policía cruza por el centro y el ladrón rodea
+por el perímetro. En el tercer caso, de lado a lado, las dos rutas son casi iguales: la capa solo se
+nota cuando hay una alternativa que compense.
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabularx}{0.95\linewidth}{@{}Xccc@{}}
+    \toprule
+    \textbf{Inicio $\rightarrow$ destino (m)} & \textbf{Policía} & \textbf{Ladrón} & \textbf{Separación media} \\
+    \midrule
+    $(-3{,}5,\,-3{,}5) \rightarrow (3{,}5,\,3{,}5)$ & 9,9~m  & 14,7~m & 2,4~m \\
+    $(-3{,}5,\,3{,}8) \rightarrow (3{,}8,\,-3{,}5)$ & 12,4~m & 15,0~m & 2,3~m \\
+    $(-4,\,0) \rightarrow (4,\,0{,}5)$              & 8,4~m  & 8,2~m  & 0,5~m \\
+    \bottomrule
+  \end{tabularx}
+  \caption{Longitud de la ruta de cada rol entre los mismos puntos.}
+  \label{tab:rutas_rol}
+\end{table}
+
+\textbf{Validación.} La navegación y la localización se comprobaron en partidas completas de 1 contra 1, cuyos
+resultados están en la Tabla~\ref{tab:resultados_percepcion}. Todas estas medidas son del mapa de 9~m con cajas y
+no se han repetido en los demás. El límite es el ordenador: dos robots completos ya ocupan unos 4~GB de
+memoria y 60 procesos.
+
+\subsection{Mundo y configuración}
+\label{sec:configuracion}
+
+\textbf{Mundo y mapa.} Cada escenario de la sección~\ref{sec:escenarios} tiene dos versiones que deben
+coincidir: el mundo que simula Gazebo y el mapa que usan Nav2 y el cerebro. Los mapas tienen una
+resolución de 5~cm por píxel y su origen está en el centro de la arena. Las paredes quedan por fuera
+de la zona de juego, así que las celdas de 0,5~m encajan exactas y ninguna queda cortada por una pared.
+
+\textbf{Fichero de configuración.} Una partida se define en un único fichero
+\code{config/match*.yaml}, que leen todos los nodos (Tabla~\ref{tab:configuracion}). Para añadir un robot
+basta con añadir una entrada: su rol se deduce del nombre (\code{seeker_} o \code{hider_}).
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabularx}{\linewidth}{@{}lX@{}}
+    \toprule
+    \textbf{Apartado} & \textbf{Qué define} \\
+    \midrule
+    \texttt{scenario}     & Mundo, tamaño de la arena y número de celdas por lado. \\
+    \texttt{localization} & AMCL o posición real. \\
+    \texttt{robots}       & Posición inicial, color y cerebro de cada robot, y su modelo si usa Q-learning. \\
+    \texttt{rules}        & Esperas, tiempo límite y criterio de captura. \\
+    \texttt{perception}   & Campo de visión y alcance de la cámara. \\
+    \texttt{decision}     & Frecuencia de decisión y si el robot conoce la posición de los rivales. \\
+    \bottomrule
+  \end{tabularx}
+  \caption{Apartados del fichero de configuración de una partida.}
+  \label{tab:configuracion}
+\end{table}
+
+\textbf{Lanzamiento.} Hay dos formas de jugar una partida, y las dos usan Gazebo y el mismo cerebro:
+\begin{itemize}
+  \item \textbf{Partida completa} (\code{match.launch.py}). Usa el TurtleBot~4 con Nav2. Arranca por
+        etapas para no saturar el ordenador: primero Gazebo y los robots, después la
+        localización y Nav2, y al final el árbitro y los cerebros. Con \code{light:=true} se quitan la cámara
+        y otros sensores para que vaya más rápido, así que esa opción no sirve para la rama~B.
+  \item \textbf{Modo rápido} (\code{fast.launch.py}). Cada robot es un cilindro que va en línea recta
+        a la celda vecina, sin Nav2, sin sensores y con su posición real. Al acabar una ronda, los robots
+        se recolocan al azar y empieza otra. Sirve para jugar muchas partidas en poco tiempo.
+\end{itemize}
+
+El modo rápido mide cómo \emph{decide} el cerebro, pero no cómo se \emph{mueve} un robot real: no hay errores de
+localización ni maniobras, y los robots van por defecto a 1~m/s. Por eso sus tiempos de captura no se pueden comparar
+con los de la partida completa. Los comandos para lanzar cada modo están en el \texttt{README}.
+
+\subsection{Puntos de extensión entre ramas}
+
+Toda la diferencia entre las dos ramas está en el cerebro (Figura~\ref{fig:ramas_cerebro}).
+Todas las implementaciones usan la misma interfaz: reciben la observación en la rejilla
+(\code{Observation}) y devuelven una acción del $0$ al $8$. En la rama~A el cerebro recibe las
+posiciones reales de todos los robots y consulta la tabla Q entrenada. En la rama~B utiliza las
+detecciones de \code{perception_node} para actualizar un mapa de creencia bayesiano y decidir
+con heurísticas. Todo lo demás (árbitro, discretización, acciones, localización y navegación
+con Nav2) es igual en las dos ramas.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\linewidth]{ramas_cerebro.pdf}
+  \caption{Separación entre ramas: las dos comparten árbitro, rejilla y navegación.}
+  \label{fig:ramas_cerebro}
+\end{figure}
+
+\newpage
+
+% =====================================================================
+\section{Rama A: aprendizaje por refuerzo}
+\label{sec:rl}
+
+\subsection{Planteamiento}
+
+En esta rama los robots conocen la posición de todos los agentes y de los obstáculos, por lo
+que deciden sin percepción. Se aplican las reglas generales con tres ajustes: no hay fase de
+ocultación, el ladrón se mueve desde el primer momento y la captura se produce cuando un
+policía llega a una celda contigua (el área de proximidad depende del tamaño de las celdas). El objetivo es entrenar una única tabla de valores que
+sirva en cualquier mapa y con cualquier número de robots por equipo.
+
+\subsection{Estado y recompensa}
+
+En cada paso el agente observa su estado, elige una de las nueve acciones y recibe una
+recompensa (Figura~\ref{fig:ciclo_rl}). Su objetivo es maximizar la recompensa acumulada.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.6\linewidth]{ciclo_rl.pdf}
+  \caption{Ciclo de aprendizaje por refuerzo.}
+  \label{fig:ciclo_rl}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{Estado.} Es lo que ve el agente: a qué distancia están el rival y el aliado
+        más cercanos y qué efecto tiene cada acción (si acerca o aleja del rival). Es relativo
+        al agente, así que la misma tabla sirve en cualquier mapa.
+  \item \textbf{Recompensa.} Es distinta para cada rol:
+        \begin{itemize}
+          \item \textbf{Policía} (\textcolor{policia}{\rule{1ex}{1ex}}). Gana $+100$ por captura y
+                pierde $0{,}05$ por paso y $100$ si se acaba el tiempo. Busca capturar cuanto antes.
+          \item \textbf{Ladrón} (\textcolor{ladron}{\rule{1ex}{1ex}}). Gana $0{,}01$ por paso libre
+                y $+100$ si sobrevive, y pierde $100$ si lo capturan. Busca sobrevivir.
+        \end{itemize}
+\end{itemize}
+
+\subsection{Algoritmo}
+
+Se plantearon tres algoritmos de aprendizaje por refuerzo:
+\begin{itemize}
+  \item \textbf{SARSA.} Actualiza el valor con la acción que el agente elige realmente en el
+        siguiente estado, así que también aprende de sus exploraciones.
+  \item \textbf{Q-learning.} Actualiza el valor con la mejor acción posible en el siguiente
+        estado, sea cual sea la que después se elija.
+  \item \textbf{DQN.} Sustituye la tabla por una red neuronal. Sirve para estados muy grandes, pero es muy costoso y difícil de entrenar. En inferencia tiene una latencia de segundos por decisión, lo que hace imposible jugar en tiempo real.
+\end{itemize}
+
+Se eligió \textbf{Q-learning}~\cite{watkins1992} porque nuestro estado es pequeño y cabe en una tabla, que se
+entrena en minutos y se consulta al instante en el robot. Además, al aprender de la mejor
+acción posible, puede entrenar contra rivales fijos, como las versiones anteriores del
+contrario. Su regla de actualización es:
+
+\begin{center}
+  \fbox{\rule{0pt}{3.2ex}\hspace{1em}%
+  $\displaystyle Q(s,a) \leftarrow Q(s,a) + \alpha\,\bigl[\, r + \gamma \max_{a'} Q(s',a') - Q(s,a) \,\bigr]$%
+  \hspace{1em}\rule[-2.2ex]{0pt}{2ex}}
+\end{center}
+
+donde $s$ y $a$ son el estado y la acción, $r$ la recompensa, $s'$ el estado siguiente,
+$\alpha$ la tasa de aprendizaje y $\gamma$ el descuento de las recompensas futuras.
+
+\subsection{Entrenamiento}
+
+Todo el entrenamiento se hace en el notebook \texttt{train.ipynb}. Se entrena por ciclos
+(Figura~\ref{fig:ciclo_entrenamiento}): en cada ciclo $k$ el policía $v_k$ aprende contra
+todas las versiones anteriores del ladrón, ya fijas y sin explorar, y después el ladrón $v_k$
+aprende contra las del policía. La versión $v_0$ de ambos es el azar. Así cada uno corrige la técnica que encontró el otro sin olvidar a los rivales antiguos. Las tablas de policía y ladrón
+se guardan juntas en un único fichero \texttt{.pkl}, que es el que carga el robot.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{entrenamiento_ciclico.pdf}
+  \caption{Entrenamiento por ciclos: cada flecha indica contra quién aprende cada versión.}
+  \label{fig:ciclo_entrenamiento}
+\end{figure}
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabularx}{0.8\linewidth}{@{}Xl@{}}
+    \toprule
+    \textbf{Parámetro} & \textbf{Valor} \\
+    \midrule
+    Tasa de aprendizaje $\alpha$ & $0{,}1$ \\
+    Descuento $\gamma$ & $0{,}95$ \\
+    Exploración $\varepsilon$ & de $1$ a $0{,}05$ \\
+    Episodios por equipo & 4\,000 \\
+    Ciclos & 5 \\
+    \bottomrule
+  \end{tabularx}
+  \caption{Parámetros del entrenamiento por ciclos.}
+  \label{tab:parametros_rl}
+\end{table}
+
+Para que una sola tabla sirva en cualquier situación, el modelo final se entrena después con
+400 mapas aleatorios de 10 a 40 casillas de lado, de 1 a 3 agentes por equipo y contra rivales
+muy variados. El modelo final es el resultado de varios ciclos de entrenamiento de este tipo.
+
+\subsection{Integración con el robot}
+
+El robot carga el fichero \texttt{.pkl} al arrancar. En cada decisión construye el mismo
+estado que en el entrenamiento, descarta las acciones ilegales con la máscara booleana y elige la de mayor valor en la tabla de su rol, con un pequeño
+porcentaje de acciones al azar para salir de bucles. La acción se traduce a la celda vecina (si no se queda quieto) y
+Nav2~\cite{macenski2020} la convierte en ruta y velocidades. Como los agentes conocen la posición de todos, el
+cerebro lee la posición real de los rivales en lugar de estimarla con percepción.
+
+\subsection{Métricas y resultados}
+
+\textbf{Comparación con heurísticas.} Para saber cómo de bueno es nuestro modelo, el policía y el ladrón de
+Q-learning se comparan con tres heurísticas sencillas, que no aprenden y que sirven igual para
+los dos roles. En cada paso eligen una de las nueve acciones legales:
+\begin{itemize}
+  \item \textbf{Random.} Elige la acción al azar.
+  \item \textbf{Greedy.} Mira solo la distancia real al rival más cercano y elige la acción que
+        mejor cumple su objetivo en ese instante: el policía
+        se acerca todo lo que puede y el ladrón se aleja.
+  \item \textbf{Voronoi.} Calcula la zona libre del ladrón, que son las celdas a las que llega
+        antes que cualquier policía. El policía elige la acción que más la reduce, y con varios
+        policías esto los lleva a cerrar el paso desde lados distintos. El ladrón elige la que
+        más la amplía para poder alejarse.
+\end{itemize}
+
+\textbf{Métricas.} Se miden el porcentaje de ladrones capturados y la fracción de la partida que
+se tarda en capturarlos. Cada resultado sale de 200 partidas en mapas
+que no se usaron para entrenar, con equipos de 1 a 3 agentes y con un 5\,\% de acciones al azar
+en Q-learning para romper bucles, porque una política determinista que se mete en un ciclo no sale nunca.
+
+\textbf{Resultados.} La Figura~\ref{fig:matriz_rl} enfrenta a cada
+policía con cada ladrón. A la izquierda se muestra el porcentaje de ladrones
+capturados y a la derecha la fracción de la partida usada.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{matriz_rl.pdf}
+  \caption{Capturas y duración de cada policía contra cada ladrón.}
+  \label{fig:matriz_rl}
+\end{figure}
+
+\begin{itemize}
+  \item El policía de Q-learning captura al 100\,\% de los ladrones en todos los casos. Las
+        mejores heurísticas capturan entre el 89 y el 94\,\%. Donde más se nota es en la velocidad: contra el ladrón Voronoi captura usando el
+        7\,\% de la partida, mientras que los policías Greedy y Voronoi usan entre el 18 y el 20\,\%.
+  \item El ladrón de Q-learning no consigue ganar. Contra el policía de Q-learning es capturado
+        siempre, y contra los policías Greedy y Voronoi escapa solo entre el 6 y el 10\,\% de las
+        veces. Aguanta algo más que las heurísticas (entre el 30 y el 33\,\% de la partida
+        frente a entre el 18 y el 23\,\%), pero la diferencia es pequeña.
+  \item Que el policía gane siempre no demuestra que sea muy bueno, sino que el juego favorece a
+        la policía: los dos van a la misma velocidad, la captura se produce en una celda contigua
+        y los mapas están cerrados.
+  \item El policía Random solo captura el 7\,\% de los ladrones que huyen, pero el 90\,\% de los
+        ladrones Voronoi. Es un resultado raro que sugiere que ese ladrón tiende a quedarse
+        atrapado en las esquinas o a meterse en bucles.
+\end{itemize}
+
+\textbf{Tamaño de los equipos.} Repetimos la comparación con equipos de
+1 a 3 agentes. El policía de Q-learning sigue capturando siempre, y con
+más policías el ladrón lo tiene aún peor. Solo en 1 contra 1 tiene opciones reales, con un
+16\,\% de escapes frente al policía Voronoi.
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabularx}{\linewidth}{@{}Xccc@{}}
+    \toprule
+    \textbf{Equipos} & \textbf{Q-learning / Q-learning} & \textbf{Q-learning / Voronoi} & \textbf{Voronoi / Q-learning} \\
+    \midrule
+    1 contra 1 & 100\,\% (0,18) & 100\,\% (0,09) & 84\,\% (0,40) \\
+    2 contra 1 & 100\,\% (0,15) & 100\,\% (0,06) & 93\,\% (0,19) \\
+    2 contra 2 & 100\,\% (0,24) & 100\,\% (0,10) & 93\,\% (0,33) \\
+    3 contra 2 & 100\,\% (0,19) & 99\,\% (0,08)  & 97\,\% (0,21) \\
+    3 contra 3 & 100\,\% (0,24) & 100\,\% (0,09) & 95\,\% (0,32) \\
+    \bottomrule
+  \end{tabularx}
+  \caption{Capturas según el tamaño de los equipos y la fracción de partida.}
+  \label{tab:equipos}
+\end{table}
+
+\textbf{Evolución durante el entrenamiento.} La Figura~\ref{fig:resultados_rl} compara las
+versiones de los cinco ciclos de entrenamiento entre sí, en el mapa con cajas y con un policía contra un
+ladrón. Cada casilla es el porcentaje de ladrones capturados por el policía $v_i$ (filas) contra el
+ladrón $v_j$ (columnas), y $v_0$ es el azar. A la izquierda los agentes juegan sin acciones al azar y
+a la derecha con un 5\,\%, como en el robot.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{resultados_rl.pdf}
+  \caption{Capturas entre las versiones de cada ciclo de entrenamiento.}
+  \label{fig:resultados_rl}
+\end{figure}
+
+Los dos agentes aprenden desde el primer ciclo. Cada ladrón aprende a escapar del policía de su
+ciclo, y cada policía nuevo captura bien a los ladrones anteriores. La mejora global es sobre todo
+del policía: el $v_1$ captura de media el 50\,\% de los ladrones y el $v_5$ el 86\,\%.
+
+Con un 5\,\% de acciones al azar, los policías aprendidos capturan siempre al menos el 95\,\%, así
+que la ventaja del ladrón es frágil. Son resultados de la media de 100 ejecuciones en un mapa.
+
+\textbf{Conclusión.} Un Q-learning con un estado sencillo y una tabla pequeña basta para obtener un
+policía que captura siempre y más rápido que las heurísticas Greedy y Voronoi, y que se ejecuta
+en tiempo real en el robot, algo que no permitía DQN. El ladrón, en cambio, no gana de forma estable: solo escapa si no hay acciones al azar y apenas aguanta más que las heurísticas. Parte de esa
+diferencia no viene del aprendizaje, sino del propio juego, que favorece a la policía por la
+captura en celda contigua, la misma velocidad y los mapas cerrados.
+
+\newpage
+
+% =====================================================================
+\section{Rama B: percepción}
+\label{sec:percepcion}
+
+En esta rama los robots no conocen la posición real de sus rivales y tienen que estimarla solo
+con sus sensores. Respecto a la rama~A hay tres cambios: se desactiva el conocimiento global
+de rivales (\code{knows_rivals} a falso), se añade una fase inicial de $30$~s para que el
+ladrón pueda esconderse y la captura se mide por distancia euclídea ($\le 0{,}75$~m). La idea
+es comprobar en el simulador completo con TurtleBot~4 y Nav2 si el robot puede encontrar y
+capturar al rival usando únicamente la cámara, el LiDAR y un filtro probabilístico cuando hay
+obstáculos de por medio.
+
+\subsection{Planteamiento}
+
+Cada robot solo conoce el mapa estático del escenario (Sección~\ref{sec:escenarios}), su
+propia posición con AMCL o \emph{ground truth}, las imágenes de la cámara frontal y las
+lecturas del LiDAR 2D. Se mantienen las reglas generales de la Sección~\ref{sec:juego} con los
+tres ajustes de esta rama: una fase inicial de $30$~s donde solo se mueve el ladrón, una fase
+de persecución de hasta $120$~s en la que se mueven los dos y captura cuando la distancia
+euclídea es menor o igual a $0{,}75$~m, un valor ajustado al tamaño del TurtleBot~4 en
+partidas 1 contra 1.
+
+\subsection{Detección del rival}
+
+De la detección se encarga \code{perception_node}, que combina la cámara RGB (OAK-D) con el
+LiDAR del robot en tres pasos (Figura~\ref{fig:camara_lidar}):
+\begin{enumerate}
+  \item \textbf{Segmentación por color (HSV).} Cada imagen de \code{oakd/rgb} se pasa a
+        espacio HSV para buscar la banda del equipo contrario, roja para el ladrón
+        ($H \in [0, 12] \cup [168, 179]$ en escala de OpenCV) y azul para el policía
+        ($H \in [95, 135]$), con $S \ge 80$ y $V \ge 45$. Si el contorno más grande supera los
+        $30$~píxeles de área, se usa su centroide horizontal $u$.
+  \item \textbf{Ángulo y distancia con LiDAR.} A partir de los datos de la cámara
+        (\code{CameraInfo}) se calcula el ángulo horizontal respecto al eje óptico,
+        $\theta = \operatorname{atan2}(c_x - u,\, f_x)$. Después se consulta el último barrido
+        del LiDAR (\code{scan}) compensando el desfase angular del sensor y se toma la menor
+        distancia válida en la ventana $\theta \pm 4^\circ$, siempre por debajo de $5{,}0$~m.
+  \item \textbf{Proyección al mapa con \code{tf2}.} Con la transformada
+        \code{map -> base_link} de ese instante se pasa la distancia $d$ y el ángulo $\theta$
+        a coordenadas del mapa $(x_m, y_m)$ y se publica un mensaje \code{RivalDetection} en
+        \code{/<r>/detections} cada vez que llega una imagen con detección válida.
+\end{enumerate}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\linewidth]{camara_lidar.pdf}
+  \caption{Esquema de fusión entre cámara OAK-D (HSV), ventana angular del LiDAR y proyección al mapa mediante \code{tf2}.}
+  \label{fig:camara_lidar}
+\end{figure}
+
+\subsection{Creencia sobre la posición del rival}
+
+Como la cámara solo cubre $75^\circ$ y las cajas tapan parte de la arena, \code{brain_node}
+mantiene un filtro bayesiano discreto~\cite{thrun2005} (\code{BeliefFilter}) sobre las
+$N_{\text{libres}}$ celdas libres de la rejilla (Sección~\ref{sec:discretizacion}). Al
+principio la probabilidad $b(s)$ es uniforme, $b_0(s) = 1 / N_{\text{libres}}$, y se actualiza
+en dos pasos en cada ciclo de decisión:
+
+\begin{itemize}
+  \item \textbf{Predicción por movimiento del rival.} Cuando el rival puede moverse, una
+        fracción $d = 0{,}03$ de la probabilidad de cada celda libre se reparte a partes
+        iguales entre sus vecinas libres $\mathcal{N}(s)$ (en ocho direcciones):
+        \begin{center}
+          \fbox{\rule{0pt}{3.4ex}\hspace{1em}%
+          $\displaystyle b_t^-(s) = (1 - d)\,b_{t-1}(s) + \sum_{s' \in \mathcal{N}(s)} \frac{d}{|\mathcal{N}(s')|}\,b_{t-1}(s')$%
+          \hspace{1em}\rule[-2.4ex]{0pt}{2ex}}
+        \end{center}
+  \item \textbf{Actualización sensorial y línea de visión.} Para saber qué celdas deberían verse
+        desde la posición actual, se lanza un rayo con el algoritmo de
+        Bresenham~\cite{bresenham1965} hacia cada celda libre dentro del cono de $75^\circ$ y
+        $5{,}0$~m de alcance. Las celdas visibles donde no hay detección reducen su probabilidad
+        por un factor de falso negativo ($p_{\text{fn}} = 0{,}05$), mientras que las que quedan
+        detrás de cajas o fuera del cono no cambian. Si además hay una detección positiva, se
+        aplica una gaussiana centrada en esa celda ($\sigma = 1{,}2$ celdas) y se normaliza todo
+        el mapa:
+        \begin{center}
+          \fbox{\rule{0pt}{3.0ex}\hspace{1em}%
+          $\displaystyle b_t(s) = \eta \, b_t^-(s) \, \mathcal{L}(z_t \mid s)$%
+          \hspace{1em}\rule[-1.8ex]{0pt}{2ex}}
+        \end{center}
+        donde $\eta$ es la constante de normalización y $\mathcal{L}(z_t \mid s)$ combina el
+        vaciado del cono visible con la gaussiana alrededor de la detección. La incertidumbre en
+        cada momento se mide con la entropía de Shannon en bits,
+        $H(b) = -\sum_{s} b(s)\log_2 b(s)$.
+\end{itemize}
+
+La Figura~\ref{fig:creencia} enseña cómo evoluciona el filtro en tres momentos sobre el mapa con
+cajas: cómo se vacía el cono visible respetando las sombras detrás de las cajas, cómo se reparte
+la probabilidad cuando se pierde de vista al rival y cómo vuelve a concentrarse al recuperar el
+contacto visual.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{creencia.pdf}
+  \caption{Evolución espacial de la creencia $b(s)$ en tres instantes sobre el mapa con cajas.}
+  \label{fig:creencia}
+\end{figure}
+
+\subsection{Decisión}
+
+Con la creencia y las detecciones recientes trabajan dos cerebros heurísticos pensados para esta
+rama, usando la misma interfaz de nueve acciones:
+\begin{itemize}
+  \item \textbf{Policía (\code{uncertainty}).} Si tiene una detección reciente (de hace menos de
+        $8$~s), avanza hacia esa celda por el camino más corto evitando obstáculos (búsqueda en
+        anchura, BFS). Si no ha visto al rival, elige como destino la celda con más creencia
+        acumulada en una ventana de $3 \times 3$, ponderada por la distancia en pasos,
+        $\text{masa}_{3\times 3}(s)/(1 + 0{,}15\,d_{\text{BFS}})$, y penaliza un poco las celdas
+        que ya ha visitado.
+  \item \textbf{Ladrón (\code{remote_occlusion}).} Puntúa las celdas vecinas legales buscando
+        alejarse de la amenaza (la última detección de hace menos de $10$~s, o el centro de la
+        arena si todavía no ha visto al policía) y sumando un extra por pegarse a cajas y
+        paredes ($2{,}5$ por la proporción de vecinos ocupados), además de una pequeña ventaja
+        por quedarse quieto cuando ya está en una esquina o escondite. Si decide no moverse,
+        gira despacio hacia el centro de la arena o hacia la última detección para vigilar.
+\end{itemize}
+
+A diferencia de Greedy y Voronoi en la rama~A (Sección~\ref{sec:rl}), que necesitan la posición
+exacta de todos los robots en todo momento, aquí los dos roles solo usan el camino más corto
+cuando hay visión directa y el resto del tiempo se guían por el mapa de creencia y las zonas con
+cobertura.
+
+\subsection{Métricas y resultados}
+
+Para poder comparar con la rama~A se usan las mismas métricas principales (porcentaje de capturas
+y fracción usada de los $120$~s de persecución), junto con datos propios del simulador completo:
+error máximo de AMCL, recuperaciones de Nav2 y entropía de la creencia. Como las simulaciones
+completas con TurtleBot~4, sensores y Nav2 van entre $0{,}5$ y $0{,}8$ veces el tiempo real, las
+medidas corresponden a partidas de verificación en \code{arena_9x9_cajas} y no a lotes masivos
+como en la rama~A.
+
+La Tabla~\ref{tab:resultados_percepcion} recoge las partidas completas ejecutadas en Gazebo con
+percepción y Nav2. Con la pareja principal (\code{uncertainty} contra \code{remote_occlusion}), el
+policía captura al ladrón en todas las pruebas, tanto con \emph{ground truth} (de $35{,}4$ a
+$41{,}8$~s) como con AMCL ajustado (de $38{,}4$ a $42{,}2$~s), sin ninguna recuperación de Nav2 y
+con el error de AMCL por debajo de $5{,}1$~cm. En cambio, cuando el policía se mueve al azar
+(\code{random}), el ladrón se esconde junto a las cajas y aguanta los $120$~s completos.
+
+\begin{table}[H]
+  \centering
+  \footnotesize
+  \begin{tabularx}{\linewidth}{@{}lcccX@{}}
+    \toprule
+    \textbf{Policía / Ladrón} & \textbf{Localización ($n$)} & \textbf{Capturas} & \textbf{Duración (frac.)} & \textbf{Observaciones} \\
+    \midrule
+    \code{uncertainty} / \code{remote_occlusion} & \code{ground_truth} (3) & 100\,\% & $38{,}2$~s ($0{,}32$)  & $0$ recup. Nav2 \\
+    \code{uncertainty} / \code{remote_occlusion} & \code{amcl} (4)         & 100\,\% & $41{,}0$~s ($0{,}34$)  & AMCL $\le 5{,}1$~cm \\
+    \code{amplitud} / \code{remote_occlusion}      & \code{ground_truth} (1) & 100\,\% & $38{,}9$~s ($0{,}32$)  & exploración en amplitud \\
+    \code{uncertainty} / \code{random}       & \code{ground_truth} (1) & 100\,\% & $4{,}8$~s ($0{,}04$)   & rival expuesto \\
+    \code{random} / \code{remote_occlusion}     & \code{ground_truth} (1) & 0\,\%   & $120{,}0$~s ($1{,}00$) & ladrón sobrevive \\
+    \code{random} / \code{random}           & \code{ground_truth} (1) & 0\,\%   & $120{,}0$~s ($1{,}00$) & ladrón sobrevive \\
+    \bottomrule
+  \end{tabularx}
+  \caption{Resultados de verificación en el simulador completo (\code{arena_9x9_cajas}, TurtleBot~4 y Nav2).}
+  \label{tab:resultados_percepcion}
+\end{table}
+
+En la partida de verificación con AMCL de $42{,}2$~s en la que se guardaron todas las métricas de
+percepción, el policía acumuló $1\,653$ detecciones válidas y su entropía bajó desde los
+$8{,}3$~bits iniciales (creencia uniforme en las celdas libres) hasta $0{,}15$~bits en el momento
+de la captura. La Figura~\ref{fig:evolucion_creencia} muestra este comportamiento en un episodio
+simulado sobre la rejilla de \code{arena_9x9_cajas} con el mismo filtro y los mismos cerebros.
+Mientras no hay línea de visión, la entropía del policía baja poco a poco al ir descartando
+pasillos vacíos. Al ver al rival por primera vez cae de golpe, y solo vuelve a subir un poco si el
+ladrón se escapa un momento de la cámara antes de la captura. El ladrón, como se queda escondido
+en su esquina sin mirar hacia los pasillos principales hasta el final, mantiene la entropía casi
+constante.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\linewidth]{evolucion_creencia.pdf}
+  \caption{Evolución de la entropía de la creencia $H(b)$ en un episodio representativo sobre la rejilla de \code{arena_9x9_cajas}.}
+  \label{fig:evolucion_creencia}
+\end{figure}
+
+\textbf{Conclusión.} El conjunto de percepción HSV con LiDAR, filtro bayesiano, AMCL y Nav2
+funciona bien en el simulador completo, sin bloqueos de navegación y con capturas entre $35$ y
+$42$~s. Como limitaciones, la segmentación por color necesita una iluminación limpia y podría dar
+falsos positivos fuera de simulación. Además, cuando el TurtleBot~4 gira brusco o el rival cruza
+detrás de las cajas se pierde la detección durante un instante, y entonces el robot depende de cómo
+se difunde la creencia y de lo que tarde Nav2 en recalcular la ruta. Frente a la rama~A, pensada
+para varios robots y muchos mapas usando la posición real y Q-learning, la rama~B demuestra el
+funcionamiento con sensores reales y visión parcial en partidas 1 contra 1.
+
+\newpage
+
+% =====================================================================
+\section{Limitaciones y trabajo futuro}
+\label{sec:limitaciones}
+
+Cada enfoque tiene sus limitaciones. En la rama~A, la mayoría de las pruebas se hicieron en la
+rejilla de entrenamiento y las de Gazebo usaron robots simplificados sin Nav2. Además, el estado
+tabular de Q-learning es sencillo, la comparación entre ciclos viene de una sola ejecución y las
+reglas favorecen a la policía (misma velocidad, captura en celda contigua y mapas cerrados). En la
+rama~B, como simular el TurtleBot~4 completo va entre $0{,}5$ y $0{,}8$ veces el tiempo real, solo
+tenemos partidas de verificación 1 contra 1 en \code{arena_9x9_cajas}. Aparte de eso, la
+segmentación por color HSV depende mucho de la iluminación y puede dar falsos positivos, y los
+giros bruscos o las cajas hacen perder de vista al rival durante unos instantes, donde el robot
+depende de la difusión de la creencia y de la deriva que acumule AMCL.
+
+En la base común, el error de AMCL y las rutas por rol solo se midieron en el mapa de 9~m con cajas, y
+los equipos de más de un robot solo se probaron en el modo rápido. Además, los valores del mapa de costes por
+rol se ajustaron a mano y dependen solo del mapa, no de dónde está el rival.
+
+Como trabajo futuro, se podría ampliar el estado de Q-learning para que el ladrón aguante más,
+equilibrar las reglas cambiando velocidades o el radio de captura, entrenar con varias semillas y
+probar en robots reales. Para juntar las dos ramas, el siguiente paso sería pasar la posición más
+probable del filtro bayesiano de la rama~B como entrada a la política de Q-learning, y cambiar la
+detección por color HSV por un detector sencillo basado en visión o geometría que no dependa del
+color en un entorno real. En la navegación, falta repetir las medidas en los demás mapas y hacer que el mapa de costes del
+ladrón evite también las zonas que ve el policía.
+
+\newpage
+
+% =====================================================================
+\section{Conclusión}
+\label{sec:conclusion}
+
+Hemos montado un sistema multirrobot en ROS~2 Jazzy, Gazebo Harmonic y Nav2 donde varios
+TurtleBot~4 funcionan de forma autónoma con espacios de nombres separados, AMCL ajustado con mapas
+de contornos, mapas de coste distintos para cada rol y un árbitro central que controla las fases,
+las capturas y los ficheros de métricas. Sobre esa base hemos probado dos formas de decidir: la
+rama~A, con posición conocida y Q-learning, y la rama~B, que usa la cámara, el LiDAR y el filtro
+bayesiano para lograr capturas entre $35$ y $42$~s sin recuperaciones de Nav2 y con un error de
+localización de pocos centímetros.
+
+En la base común, lo más difícil al pasar de un robot a varios no fue la navegación, sino conseguir que todo
+arrancara siempre bien: hizo falta separar los datos de cada robot y comprobar y reintentar cada paso del
+arranque. El mapa de costes por rol consigue que el policía y el ladrón vayan por sitios distintos aunque tengan
+el mismo destino.
+
+Las dos ramas muestran ventajas distintas. Cuando se conoce la posición de todos los robots, un
+Q-learning tabular basta para conseguir un policía que captura siempre y funciona con distintos
+mapas y tamaños de equipo, aunque no consigue un ladrón que gane de forma estable. Por otro lado,
+la rama de percepción demuestra que un robot puede buscar y perseguir al rival entre obstáculos
+usando solo sus sensores. Al tener separada la infraestructura común del cerebro, se pueden
+cambiar políticas clásicas, probabilísticas o aprendidas sobre el mismo sistema sin tocar la
+simulación ni la navegación.
+
+\newpage
+
+% =====================================================================
+\addcontentsline{toc}{section}{Referencias}
+
+\begin{thebibliography}{9}
+  \bibitem{bresenham1965} J.~E.~Bresenham. \emph{Algorithm for computer control of a digital
+    plotter}. IBM Systems Journal, 4(1):25--30, 1965.
+  \bibitem{lu2014} D.~V. Lu, D.~Hershberger y W.~D. Smart. \emph{Layered costmaps for
+    context-sensitive navigation}. IEEE/RSJ International Conference on Intelligent Robots and Systems
+    (IROS), 2014.
+  \bibitem{macenski2020} S.~Macenski, F.~Mart\'in, R.~White y J.~Gin\'es Clavero. \emph{The
+    Marathon 2: A Navigation System}. IEEE/RSJ International Conference on Intelligent Robots and
+    Systems (IROS), 2020.
+  \bibitem{thrun2005} S.~Thrun, W.~Burgard y D.~Fox. \emph{Probabilistic Robotics}. MIT Press,
+    2005.
+  \bibitem{watkins1992} C.~J.~C.~H. Watkins y P.~Dayan. \emph{Q-learning}. Machine Learning,
+    8(3--4):279--292, 1992.
+\end{thebibliography}
+
+\end{document}

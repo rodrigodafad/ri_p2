@@ -1,0 +1,43 @@
+# Configuration of a match, read by all the launch files and nodes. This one is branch B
+# (perception); the match_*.yaml ones are branch A (RL and heuristics).
+
+scenario:
+  world: arena_9x9_vacio           # worlds/<world>.sdf and maps/<world>.yaml
+  arena_size_m: 9.0
+  cells: 18                        # per side, so each cell is 0.5 m
+
+localization:
+  mode: ground_truth               # amcl | ground_truth
+
+# The name is the namespace, and its prefix is the role (seeker_* = police, hider_* = thief).
+# To add a robot, add an entry.
+# knows_rivals can also be set in a robot, and replaces the one of decision.
+# brain: random | greedy | voronoi | rl (with rl_model) | uncertainty | remote_occlusion
+robots:
+  seeker_0:
+    initial_pose: [-0.8, 0.0, 0.0]   # x, y (m) and yaw (rad) in the map
+    color: blue
+    brain: uncertainty
+  hider_0:
+    initial_pose: [0.8, 0.0, 0.0]
+    color: red
+    brain: remote_occlusion
+
+rules:
+  initial_wait: 5.0                # s
+  hiding_time: 30.0                # s of advantage of the thief
+  time_limit: 120.0                # s
+  capture_mode: meters             # meters | grid (neighboring cell)
+  capture_radius_m: 0.75
+  capture_radius_cells: 1
+  hider_moves: true                # the thief can also move during the search
+
+perception:
+  fov_deg: 75.0
+  max_range_m: 5.0                 # farther, the band is smaller than min_area_px
+  min_area_px: 30
+
+decision:
+  rate_hz: 0.5
+  preemption_distance_m: 0.40      # distance to the goal at which the next one is sent
+  belief_diffusion: 0.03           # probability that leaves each cell in a step

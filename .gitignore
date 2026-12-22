@@ -1,0 +1,56 @@
+# colcon
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+.venv/
+
+# Datos pesados y resultados locales
+*.bag
+*.mcap
+ros2_ws/modelos/
+ros2_ws/resultados/
+
+# LaTeX
+memoria/*.aux
+memoria/*.log
+memoria/*.out
+memoria/*.toc
+memoria/*.fls
+memoria/*.fdb_latexmk
+memoria/*.synctex.gz
+
+# Editor / SO
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Notas locales (no se suben)
+/info/
+
+# Trained tables and models
+training/*.pkl
+training/*.pt
+
+# Random maps and their distances (rebuilt with build_maps.py)
+training/cache/
+# Training tests: only the final model, the curves and the reports are uploaded
+training/weights/qlearning_r*
+
+# Demo videos
+videos/*.mp4
+
+# What train.ipynb writes when it is run again (the results of the report are in metrics/)
+training/metrics/rerun/
+training/weights/rerun_*
+
+# LaTeX build files
+memoria/build/
+memoria/*.synctex.gz

@@ -1,0 +1,16 @@
+teams,police,thief,captured,steps
+1v1,RL,voronoi,1.00,0.09
+1v1,voronoi,RL,0.84,0.40
+1v1,RL,RL,1.00,0.18
+2v1,RL,voronoi,1.00,0.06
+2v1,voronoi,RL,0.93,0.19
+2v1,RL,RL,1.00,0.15
+2v2,RL,voronoi,1.00,0.10
+2v2,voronoi,RL,0.93,0.33
+2v2,RL,RL,1.00,0.24
+3v2,RL,voronoi,0.99,0.08
+3v2,voronoi,RL,0.97,0.21
+3v2,RL,RL,1.00,0.19
+3v3,RL,voronoi,1.00,0.09
+3v3,voronoi,RL,0.95,0.32
+3v3,RL,RL,1.00,0.24
